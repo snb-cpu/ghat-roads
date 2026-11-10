@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Ghat Roads</string>
+	<key>CFBundleDisplayName</key>
+	<string>Ghat Roads</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.snb-cpu.ghatroads</string>
+	<key>CFBundleExecutable</key>
+	<string>GhatRoads</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.racing-games</string>
+	<key>LSArchitecturePriority</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Ghat Roads listens to the music playing on this Mac so the sky, the moon and the lights can move to it. It only measures how loud the bass, mids and treble are. Nothing is recorded, saved or sent anywhere.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Only used to hear your music through the speakers if this Mac's own sound is not available to the game. Nothing is recorded, saved or sent anywhere.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Head tracking (off until you turn it on in Settings) uses the camera to lean the view gently with your head. Nothing is recorded, saved or sent anywhere.</string>
+</dict>
+</plist>
