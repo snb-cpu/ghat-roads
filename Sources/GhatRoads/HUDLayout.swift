@@ -1,6 +1,6 @@
 // The HUD project's layout, as in its demo film, for both vehicles:
 //   car:  roof, A-pillars, rear-view mirror and dash, a steering wheel on the right that turns with yours, the car HUD's 32 x 8 orange LED
-//         panel on the dash and its reflection on the windshield (speed, or the next bend's arrow and distance);
+//         panel, small and low on the windshield (the speed, and the song's name for a moment when a new one starts);
 //   bike: the helmet's brow, visor streaks and chin bar, the helmet HUD's 128 x 64 OLED on the visor, and its three status LEDs.
 // The LED and OLED pictures come from the HUD project's own code (HUDAssets.swift: led.js, oled.js, its U8g2 glyphs), run unchanged in
 // JavaScriptCore, so they match the real firmware. The parts that never move are drawn once into the Cockpit view's layer; the HUD view
@@ -19,9 +19,18 @@ final class HudCode {
         ctx.evaluateScript(hudLedJS); ctx.evaluateScript(hudOledJS)
         ctx.setObject(hudGlyphsJSON, forKeyedSubscript: "GLYPHS" as NSString)
         ctx.evaluateScript("var OL = OLED.make(JSON.parse(GLYPHS)); function oledBytes(s, now) { var b = OL.render(s, now), o = ''; for (var i = 0; i < 1024; i++) o += String.fromCharCode(b[i]); return o; }")
+        ctx.evaluateScript(hudSongJS); ctx.evaluateScript("HUDSONG.init(JSON.parse(GLYPHS));")
     }
-    func led(_ msg: String) -> [String] {   // "S|45" or "N|45|R|300m" -> 8 rows of 32 "0"/"1"
+    func led(_ msg: String) -> [String] {   // the HUD project's own LED screen, here "S|87" (the speed): 8 rows of 32 "0"/"1"
         if msg != ledKey, let rows = ctx.objectForKeyedSubscript("LED")?.invokeMethod("frame", withArguments: [msg])?.toArray() as? [String], rows.count == 8 { ledKey = msg; ledRows = rows }
+        return ledRows
+    }
+    func songCols(_ title: String) -> Int {   // the song's name on the LED panel, in columns (5 per letter plus a gap); 0 when none of it can be shown
+        max(0, (ctx.objectForKeyedSubscript("HUDSONG")?.invokeMethod("clean", withArguments: [title])?.toString() ?? "").count * 6 - 1)
+    }
+    func songLED(_ title: String, now: Double) -> [String] {   // the same panel as a marquee of the song's name (song.js)
+        let key = "song|\(title)|\(Int(now / 80))"
+        if key != ledKey, let rows = ctx.objectForKeyedSubscript("HUDSONG")?.invokeMethod("led", withArguments: [title, now])?.toArray() as? [String], rows.count == 8 { ledKey = key; ledRows = rows }
         return ledRows
     }
     func oled(_ s: [String: Any], now: Double, key: String) -> [UInt8] {   // the firmware's page buffer: 8 pages x 128 columns, bit 0 = the page's top row
@@ -89,42 +98,40 @@ final class Cockpit: NSView {
         g.saveGState(); g.addPath(dash); g.clip(); g.drawLinearGradient(gradient([(0, col(14, 19, 34)), (1, col(5, 7, 13))]), start: CGPoint(x: 0, y: H * 0.74), end: CGPoint(x: 0, y: H), options: [.drawsBeforeStartLocation]); g.restoreGState()
         let edge = CGMutablePath(); edge.move(to: CGPoint(x: 0, y: H * 0.82)); edge.addQuadCurve(to: CGPoint(x: W, y: H * 0.82), control: CGPoint(x: W * 0.5, y: H * 0.72))
         g.addPath(edge); g.setStrokeColor(col(150, 180, 255, 0.16)); g.setLineWidth(2); g.strokePath()
-        let p = HudLayout.panelBox(W, H)
-        g.setFillColor(col(7, 9, 15)); g.fill(CGRect(x: p.x - 8, y: p.y - 8, width: 32 * p.pp + 16, height: 8 * p.pp + 16)); g.setStrokeColor(col(26, 34, 54)); g.setLineWidth(2); g.stroke(CGRect(x: p.x - 8, y: p.y - 8, width: 32 * p.pp + 16, height: 8 * p.pp + 16))
-        g.setFillColor(col(23, 28, 42)); for j in 0..<8 { for i in 0..<32 { g.fill(CGRect(x: p.x + CGFloat(i) * p.pp + p.pp * 0.3, y: p.y + CGFloat(j) * p.pp + p.pp * 0.3, width: p.pp * 0.4, height: p.pp * 0.4)) } }
     }
 }
 
 // The moving parts, drawn by the HUD view every frame.
 enum HudLayout {
-    static func oledBox(_ W: CGFloat, _ H: CGFloat) -> (x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, s: CGFloat) { let s = W * 0.0024; return (W * 0.535 - 64 * s, H * 0.855 - 64 * s, 128 * s, 64 * s, s) }
-    static func panelBox(_ W: CGFloat, _ H: CGFloat) -> (x: CGFloat, y: CGFloat, pp: CGFloat) { let pp = W * 0.0072; return (W * 0.5 - 16 * pp, H * 0.855, pp) }
+    static func oledBox(_ W: CGFloat, _ H: CGFloat) -> (x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, s: CGFloat) { let s = W * 0.0018; return (W * 0.535 - 64 * s, H * 0.855 - 64 * s, 128 * s, 64 * s, s) }
     static let glow = sprite(col(255, 106, 43), 64), core = sprite(col(255, 160, 112), 32)
-    struct State { var bike: Bool, kmh: Int, nav: (arr: String, dist: Float, street: String)?, regen: Int, regenOn: Bool, danger: Float, steer: Float, title: String, banner: String, bannerUntil: Double }
+    struct State { var bike: Bool, song: String, kmh: Int, nav: (arr: String, dist: Float, street: String)?, regen: Int, regenOn: Bool, danger: Float, steer: Float, title: String, banner: String, bannerUntil: Double }
     // g: the HUD view's context, already flipped to canvas coordinates
     static func draw(_ g: CGContext, _ W: CGFloat, _ H: CGFloat, _ st: State) {
         let now = ProcessInfo.processInfo.systemUptime * 1000
-        if st.bike { visor(g, W, H, st, now) } else { cockpit(g, W, H, st) }
+        if st.bike { visor(g, W, H, st, now) } else { cockpit(g, W, H, st, now) }
     }
-    private static func cockpit(_ g: CGContext, _ W: CGFloat, _ H: CGFloat, _ st: State) {
+    private static var song = "", songAt = -1e9, songScroll = 0.0, songMs = 0.0   // the car HUD's last song, when its name went up, how long it scrolls and shows
+    private static func cockpit(_ g: CGContext, _ W: CGFloat, _ H: CGFloat, _ st: State, _ now: Double) {
         g.saveGState(); g.translateBy(x: W * 0.66, y: H * 1.08); g.rotate(by: CGFloat(st.steer) * .pi)   // the wheel (right-hand drive), turned with yours
         let rim = CGMutablePath(); rim.addArc(center: .zero, radius: 1, startAngle: .pi * 1.06, endAngle: .pi * 1.94, clockwise: false, transform: CGAffineTransform(scaleX: W * 0.2, y: H * 0.3))
         g.addPath(rim); g.setStrokeColor(col(12, 16, 32)); g.setLineWidth(W * 0.016); g.strokePath()
         g.setFillColor(col(46, 230, 214, 0.55)); g.fill(CGRect(x: -W * 0.004, y: -H * 0.3 - W * 0.012, width: W * 0.008, height: W * 0.014)); g.restoreGState()
-        let msg = st.nav.map { "N|\(st.kmh)|\($0.arr)|\(hudDist($0.dist))" } ?? "S|\(st.kmh)"
-        let rows = HudCode.shared.led(msg).map { Array($0.utf8) }
-        let p = panelBox(W, H)   // the panel on the dash shows its picture mirrored, so the reflection reads the right way round
-        g.setFillColor(col(255, 106, 43, 0.85))
-        for j in 0..<8 { for i in 0..<32 where rows[j].count == 32 && rows[j][31 - i] == 49 { g.fillEllipse(in: CGRect(x: p.x + CGFloat(i) * p.pp + p.pp * 0.14, y: p.y + CGFloat(j) * p.pp + p.pp * 0.14, width: p.pp * 0.72, height: p.pp * 0.72)) } }
-        let pitch = W * 0.0108, rx = W * 0.5 - 16 * pitch, ry = H * 0.545   // the reflection on the glass: lit LEDs only, large and soft
+        // the speed (the HUD project's speed screen); when a new song starts, its name once (held, scrolled to its end, held), then the speed again
+        if !st.song.isEmpty && st.song != song {
+            let cols = HudCode.shared.songCols(st.song)   // 0: a title in a script the LED font lacks (Tamil, Kannada...), so the speed stays
+            song = st.song; songAt = now; songScroll = Double(max(0, cols - 32)) * 80; songMs = cols == 0 ? 0 : cols <= 32 ? 4000 : 800 + songScroll + 1500
+        }
+        let t = now - songAt
+        let rows = (t < songMs ? HudCode.shared.songLED(song, now: min(max(t - 800, 0), songScroll)) : HudCode.shared.led("S|\(st.kmh)")).map { Array($0.utf8) }
+        let pitch = W * 0.0036, rx = W * 0.5 - 16 * pitch, ry = H * 0.6   // small and low on the windshield, lit LEDs only
         g.setBlendMode(.plusLighter)
         for j in 0..<8 { for i in 0..<32 where rows[j].count == 32 && rows[j][i] == 49 {
             let x = rx + CGFloat(i) * pitch + pitch / 2, y = ry + CGFloat(j) * pitch + pitch / 2
-            g.setAlpha(0.6); g.draw(glow, in: CGRect(x: x - pitch * 1.25, y: y - pitch * 1.25, width: pitch * 2.5, height: pitch * 2.5))
-            g.setAlpha(0.85); g.draw(core, in: CGRect(x: x - pitch * 0.42, y: y - pitch * 0.42, width: pitch * 0.84, height: pitch * 0.84))
+            g.setAlpha(0.55); g.draw(glow, in: CGRect(x: x - pitch * 1.1, y: y - pitch * 1.1, width: pitch * 2.2, height: pitch * 2.2))
+            g.setAlpha(0.9); g.draw(core, in: CGRect(x: x - pitch * 0.45, y: y - pitch * 0.45, width: pitch * 0.9, height: pitch * 0.9))
         } }
         g.setAlpha(1); g.setBlendMode(.normal)
-        g.setFillColor(col(255, 255, 255, 0.045)); g.fill(CGRect(x: rx - 6, y: ry - 6, width: 32 * pitch + 12, height: 8 * pitch + 12))
     }
     private static var lowCtx = CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     private static func visor(_ g: CGContext, _ W: CGFloat, _ H: CGFloat, _ st: State, _ now: Double) {
@@ -151,5 +158,47 @@ enum HudLayout {
             g.setFillColor(col(c.0, c.1, c.2)); g.fill(CGRect(x: m.x - 3, y: m.y - 3, width: 6, height: 6))
         }
         g.setBlendMode(.normal)
+    }
+}
+
+// The song that is playing, for the HUDs. macOS gives apps no public way to read the system's Now Playing title, so this asks the players
+// themselves through AppleScript every 2 s: Spotify, Music, or a YouTube / YouTube Music tab in Brave, Chrome or Safari, only those that are
+// running. macOS asks once per player whether Ghat Roads may do this (Info.plist: NSAppleEventsUsageDescription); nothing is kept or sent.
+final class NowPlaying {
+    static let shared = NowPlaying()
+    var override: String? = nil   // test aid: --song=TEXT
+    private let lock = NSLock(); private var current = "", timer: DispatchSourceTimer?
+    var title: String { if let o = override { return o }; lock.lock(); defer { lock.unlock() }; return current }
+    private static func tabs(_ id: String, _ titleKey: String) -> String {
+        "tell application id \"\(id)\"\nrepeat with w in windows\nrepeat with t in tabs of w\nset u to URL of t\nif u contains \"music.youtube.com/watch\" or u contains \"youtube.com/watch\" then return \(titleKey) of t\nend repeat\nend repeat\nend tell"
+    }
+    private static let players: [(id: String, script: String)] = [
+        ("com.spotify.client", "tell application id \"com.spotify.client\" to if player state is playing then return (name of current track) & \" - \" & (artist of current track)"),
+        ("com.apple.Music", "tell application id \"com.apple.Music\" to if player state is playing then return (name of current track) & \" - \" & (artist of current track)"),
+        ("com.brave.Browser", tabs("com.brave.Browser", "title")), ("com.google.Chrome", tabs("com.google.Chrome", "title")), ("com.apple.Safari", tabs("com.apple.Safari", "name")),
+    ]
+    func start() {
+        guard timer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "nowplaying", qos: .utility))
+        t.schedule(deadline: .now() + 1, repeating: 2); t.setEventHandler { [weak self] in self?.poll() }; t.resume(); timer = t
+    }
+    private func poll() {
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+        var found = ""
+        for p in Self.players where running.contains(p.id) { if let out = Self.run(p.script), !out.isEmpty { found = Self.tidy(out); break } }
+        lock.lock(); current = found; lock.unlock()
+    }
+    private static func run(_ src: String) -> String? {
+        let p = Process(), out = Pipe(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-e", src]; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+        return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    }
+    static func tidy(_ s: String) -> String {   // "(2) Kolaveri Di (Official Video) | 3 | Dhanush - YouTube" -> "Kolaveri Di": short, so the car HUD gets back to the speed soon
+        var t = s
+        for suffix in [" - YouTube Music", " - YouTube"] where t.hasSuffix(suffix) { t = String(t.dropLast(suffix.count)) }
+        t = t.replacingOccurrences(of: #"\s*[(\[][^)\]]*[)\]]"#, with: "", options: .regularExpression)   // (2), (Official Video), [4K]
+        if let p = t.components(separatedBy: " | ").first(where: { p in p.contains { $0.isASCII && $0.isLetter } }) { t = p }   // song | film | cast: the first part the HUD's letters can show
+        return t.trimmingCharacters(in: .whitespaces)
     }
 }

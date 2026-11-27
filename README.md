@@ -60,6 +60,7 @@ You only need to do this once.
 
 | Key | What it does |
 |---|---|
+| hold `Shift` | boost: full throttle, 60% more power and a higher top speed |
 | `[` `]` or `Q` `E` | less or more regen (how hard the motor brakes when you lift; 4 is one-pedal driving) |
 | `Space` | horn: traffic just ahead in your lane moves over |
 | `V` | car or bike |
@@ -71,7 +72,7 @@ You only need to do this once.
 | `B` | flash the sky lights |
 | `H` | trackpad haptics on or off |
 
-Your speed and the next bend show where they would on real hardware, using the same drawing code as the HUD project: in the car on an orange LED panel reflected in the windshield, on the bike on a small OLED in the helmet visor (its three LEDs flash red and blue when you are too fast for the bend). On the bike the view leans into the bends.
+A small heads-up display uses the same drawing code as the HUD project. In the car, a tiny orange LED strip low on the windshield shows your speed, and the name of the song when a new one starts. On the bike, a small OLED in the helmet visor shows your speed and the next bend, with the song (or the ghat's name) along its top; its three LEDs flash red and blue when you are too fast for the bend. Song names come from Spotify, Music, or a YouTube / YouTube Music tab in Brave, Chrome or Safari; macOS asks once whether Ghat Roads may read each one. On the bike the view leans into the bends.
 
 The shoulder lines are a speed gauge: they turn from blue to red when you are too fast for the bend ahead. We drive on the left, as in India.
 

@@ -26,6 +26,14 @@ func padInput(_ x: Float, _ y: Float, zone: Int) -> (steer: Float, throttle: Flo
 let flags = Set(CommandLine.arguments)
 let demo = flags.contains("--demo")                         // headless: autopilot, hand-stepped sim, writes /tmp/ghat*.png
 let auto = demo || flags.contains("--auto") || flags.contains("--settingsshot") || flags.contains("--settingstest") || flags.contains("--walltest") || flags.contains("--traffictest") || flags.contains("--incidenttest") || flags.contains("--dusttest") || flags.contains("--eqtest") || flags.contains("--striptest")   // autopilot only (live render loop); also the quiet settings-page snapshot / test
+if flags.contains("--songtest") {   // song titles as the players give them -> what the HUDs show
+    var ok = true
+    for (a, b) in [("(2) Kannazhaga - YouTube Music", "Kannazhaga"), ("Why This Kolaveri Di (Official Video) | 3 | Dhanush - YouTube", "Why This Kolaveri Di"),
+                   ("கண்ணழகா | Kannazhaga | 3 - YouTube", "Kannazhaga"), ("Kannazhaga - Anirudh Ravichander", "Kannazhaga - Anirudh Ravichander"), ("Vaathi Coming [4K]", "Vaathi Coming")] {
+        let r = NowPlaying.tidy(a); ok = ok && r == b; print("\(r == b ? "ok  " : "FAIL") \(a) -> \(r)")
+    }
+    exit(ok ? 0 : 1)
+}
 let fakeMusic = flags.contains("--fakemusic")   // test aid: a synthetic Indian-style track (kick, dhol, tabla, hi-hats, a drone) instead of the system audio
 let vibeForce: Float? = CommandLine.arguments.compactMap { $0.hasPrefix("--vibe=") ? Float($0.dropFirst(7)) : nil }.first          // test aid: hold the dust's bass shiver at this level (0...1)
 let dustScale: Float = CommandLine.arguments.compactMap { $0.hasPrefix("--dustscale=") ? Float($0.dropFirst(12)) : nil }.first ?? 1   // test aid: make every mote this many times bigger, to see them in a screenshot
@@ -43,6 +51,7 @@ let nohdr = flags.contains("--nohdr"), nomsaa = flags.contains("--nomsaa"), debu
 final class Input {
     var steer: Float = 0, throttle: Float = 0, brake: Float = 0, speed: Float = 0, alt: Float = 0
     var kSteer: Float = 0, kThr: Float = auto ? 0.7 : 0, kBrk: Float = 0   // keyboard fallback
+    var boost = false   // Shift held: full throttle, more power, a higher top speed
     var fingers: [(x: Float, y: Float, zone: Int)] = []
     var lid: Float = 0, fov: Float = 70, regen = 2, regenKW: Float = 0, touching = false   // for the HUD; touching = any finger on the pad (read by the haptics)
 }
@@ -212,6 +221,7 @@ final class GameView: SCNView {
         }
     }
     override func keyUp(with e: NSEvent) { held.remove(e.keyCode); keys() }
+    override func flagsChanged(with e: NSEvent) { input.boost = !settingsOpen && e.modifierFlags.contains(.shift) }   // Shift (a modifier: no keyDown): boost
 }
 
 // MARK: - Mac sensors
@@ -698,7 +708,7 @@ final class HUD: NSView {
         fill(R(sx - 0.01, 0, sx + 0.01, 1), .systemBlue)
         fill(R(0.5, hi, 1, hi + reach * CGFloat(input.throttle)), NSColor.systemGreen.withAlphaComponent(0.7))
         fill(R(0.5, lo - reach * CGFloat(input.brake), 1, lo), NSColor.systemRed.withAlphaComponent(0.7))
-        ("Esc settings · R new road · F full screen · [ ] regen · Space horn · ? help" as NSString).draw(at: NSPoint(x: box.minX + 2, y: box.maxY + 6), withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.4)])
+        ("Esc settings · R new road · F full screen · Shift boost · [ ] regen · Space horn · ? help" as NSString).draw(at: NSPoint(x: box.minX + 2, y: box.maxY + 6), withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.4)])
         label("STEER  ◀ ▶", R(0, 0, 0.5, 1)); label("ACCEL  ▲", R(0.5, hi, 1, 1), top: true); label("COAST", R(0.5, lo, 1, hi)); label("BRAKE  ▼", R(0.5, 0, 1, lo))
         NSColor.white.setFill()
         for f in input.fingers {
@@ -724,7 +734,7 @@ final class HUD: NSView {
         let now = ProcessInfo.processInfo.systemUptime
         if input.speed > 9 && helpUntil > now + 1.5 && helpUntil < now + 30 { helpUntil = now + 1.5 }   // you are driving: the launch card has done its job
         if now < helpUntil {   // how to drive, in one card
-            let w: CGFloat = 640, h: CGFloat = 318, card = NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2 + 40, width: w, height: h)
+            let w: CGFloat = 640, h: CGFloat = 347, card = NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2 + 40, width: w, height: h)
             let path = NSBezierPath(roundedRect: card, xRadius: 18, yRadius: 18)
             NSColor(red: 0.03, green: 0.03, blue: 0.075, alpha: 0.9).setFill(); path.fill()
             NSColor(red: 0, green: 0.85, blue: 1, alpha: 0.6).setStroke(); path.lineWidth = 1.2; path.stroke()
@@ -733,6 +743,7 @@ final class HUD: NSView {
             ("மலைப்பாதை  ·  ചുരം  ·  ಘಾಟಿ ರಸ್ತೆ  ·  ఘాట్ రోడ్డు" as NSString).draw(in: NSRect(x: card.minX, y: card.maxY - 86, width: w, height: 24), withAttributes: [.font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor(red: 1, green: 0.72, blue: 0.02, alpha: 1), .paragraphStyle: mid])
             let rows: [(String, String)] = [("STEER", "left half of the trackpad: slide left and right      (or  ← →  /  A D)"),
                                             ("GO · STOP", "right half: slide up to go, down to brake      (or  ↑ ↓  /  W S)"),
+                                            ("BOOST", "hold Shift : full throttle, extra power, a higher top speed"),
                                             ("REGEN", "[  ]  or  Q  E : how hard the motor brakes when you lift"),
                                             ("HORN", "Space : traffic ahead in your lane moves over"),
                                             ("ROAD", "R : a new ghat    V : car or bike    F : full screen    Esc : settings    ? : this card"),
@@ -830,7 +841,7 @@ final class SettingsPage: NSView {
             let b = NSButton(title: t, target: self, action: sel); b.bezelStyle = .rounded; addSubview(b); buttons.append(b)
         }
         buttons.last!.keyEquivalent = "\r"; buttons.last!.bezelColor = NSColor(red: 0, green: 0.5, blue: 0.68, alpha: 1)
-        keys.stringValue = "Keys in the game:  R new road · [ ] or Q E regen · Space horn · T head tracking · Y U flip head left-right / up-down · B flash the sky · H haptics · - = flash level · F fullscreen"
+        keys.stringValue = "Keys in the game:  R new road · Shift boost · [ ] or Q E regen · Space horn · T head tracking · Y U flip head left-right / up-down · B flash the sky · H haptics · - = flash level · F fullscreen"
         keys.font = .systemFont(ofSize: 11); keys.textColor = NSColor(white: 1, alpha: 0.38)
         addSubview(keys)
         needsLayout = true
@@ -2854,7 +2865,8 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     func hudState() -> HudLayout.State {
         hudLock.lock(); let nb = hudNavStore, dg = hudDangerStore; hudLock.unlock()
         let banner = toast.hasPrefix("REGEN") ? "REGEN \(regen)" : (toast.count <= 9 ? toast : "")
-        return HudLayout.State(bike: bike, kmh: Int(v * 3.6), nav: nb, regen: regen, regenOn: input.regenKW > 2, danger: dg, steer: str, title: ghat.name, banner: banner, bannerUntil: toastUntil * 1000)
+        let song = NowPlaying.shared.title   // the bike's top bar shows it (or the ghat's name when nothing plays); the car HUD puts it up when a new one starts
+        return HudLayout.State(bike: bike, song: song, kmh: Int(v * 3.6), nav: nb, regen: regen, regenOn: input.regenKW > 2, danger: dg, steer: str, title: song.isEmpty ? ghat.name : song, banner: banner, bannerUntil: toastUntil * 1000)
     }
 
     // A brand-new random road, back at the start line: stopped, grip restored, hazards and traffic regenerated.
@@ -3172,7 +3184,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
             }
             let q = world.path[hint + 3 + Int(v * 0.25)], qx = q.x - cos(q.th) * apS, qz = q.z + sin(q.th) * apS
             let dx = qx - x, dz = qz - z, d = max((dx * dx + dz * dz).squareRoot(), 1)
-            let wb: Float = bike ? 1.5 : 2.8, lock = max(min((bike ? 0.75 : 0.6) / (1 + v / 16), atan(20 * wb / max(v * v, 1))), 0.02)
+            let wb: Float = bike ? 2.1 : 2.8, lock = max(min((bike ? 0.62 : 0.6) / (1 + v / 16), atan(20 * wb / max(v * v, 1))), 0.02)
             let delta = atan(2 * wb * sin(wrap(atan2(dx, dz) - th)) / d)   // wheel angle of the circle through the aim point (+ = left)
             st = delta == 0 ? 0 : -(delta > 0 ? 1 : -1) * pow(min(abs(delta) / lock, 1), 1 / 1.4)
             var kmax: Float = 0
@@ -3185,7 +3197,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
             if parked { input.kThr = 0; input.kBrk = 1 }   // test aid: sit still
         }
         st = clamp(st, -1, 1)
-        thr += (max(input.throttle, input.kThr) - thr) * min(1, dt * 10)
+        thr += (max(input.throttle, input.kThr, input.boost ? 1 : 0) - thr) * min(1, dt * 10)
         brk += (max(input.brake, input.kBrk) - brk) * min(1, dt * 14)
         str += (st - str) * min(1, dt * 9)
 
@@ -3207,7 +3219,8 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         let g = air > 0.02 ? 0 : grip   // no throttle, brake or steering in the air; they fade back in after landing
 
         let rg = v > 0.2 ? regenDecel[regen] * (1 - smooth(0, 0.25, thr)) * g : 0   // regen: the motor brakes when you lift, and lets go as the pedal comes on (so it never fights the throttle)
-        var a = thr * g * (bike ? 14 : 11) * (1 - v / (bike ? 46 : 52)) - 0.0011 * v * v - (v > 0.2 ? 0.3 : 0) - 9.8 * slope - rg
+        let bst: Float = input.boost ? 1 : 0   // Shift: 60% more push and a 30% higher top speed (car ~162 -> ~194 km/h)
+        var a = thr * g * (bike ? 14 : 11) * (1 + 0.6 * bst) * (1 - v / ((bike ? 46 : 52) * (1 + 0.3 * bst))) - 0.0011 * v * v - (v > 0.2 ? 0.3 : 0) - 9.8 * slope - rg
         if v > 0.1 { a -= brk * g * 30 }
         var h = hint
         let lat0 = world.sample(x, z, &h).lat
@@ -3218,7 +3231,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         input.regenKW = rg * v * 1.7; snd.regen = clamp(rg / 6.2) * clamp(v / 10)   // what the motor is winning back (a 1.7 t car), for the HUD; and its whine
 
         // steering: finer near centre, and capped so it never exceeds ~20 m/s^2 lateral
-        let wb: Float = bike ? 1.5 : 2.8, lock = min((bike ? 0.75 : 0.6) / (1 + v / 16), atan(20 * wb / max(v * v, 1))) * g   // wheelbase: a bike turns tighter
+        let wb: Float = bike ? 2.1 : 2.8, lock = min((bike ? 0.62 : 0.6) / (1 + v / 16), atan(20 * wb / max(v * v, 1))) * g   // wheelbase: a bike turns tighter
         th += slip * (1 - g) * min(v / 25, 1) * 0.45 * dt   // no grip: the nose wanders
         let yawRate = -v / wb * tan((str < 0 ? -1 : 1) * pow(abs(str), 1.4) * lock); th += yawRate * dt
         lean += (atan(v * yawRate / 9.8) - lean) * (1 - exp(-dt * 6))   // how far a bike must lean to hold this line
@@ -3284,7 +3297,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         let bob = bike ? sin(Float(t) * 11) * 0.006 * min(1, v / 8) * 1.6 * prefs.f(.shake) : 0   // the rider's head bob, as in the HUD project's film
         let eyeX: Float = bike ? 0 : -0.42, eyeY: Float = bike ? 1.45 : 1.2
         cam.position = SCNVector3(CGFloat(eyeX) + .random(in: -1...1) * CGFloat(sk) * 0.12 - CGFloat(head.lx) + CGFloat(camAid.x), CGFloat(eyeY + bob) + .random(in: -1...1) * CGFloat(sk) * 0.1 + CGFloat(head.ly) + CGFloat(camAid.y), -0.3 + CGFloat(head.lz) + CGFloat(camAid.z))
-        cam.eulerAngles = SCNVector3(CGFloat(-0.04 + head.pitch), CGFloat.pi - CGFloat(head.yaw + yawAid), CGFloat(bike ? max(-0.3, min(0.3, lean * 0.6)) : 0))   // the bike leans into the bend, capped like the HUD project's film (~17°)
+        cam.eulerAngles = SCNVector3(CGFloat(-0.04 + head.pitch), CGFloat.pi - CGFloat(head.yaw + yawAid), CGFloat(bike ? -max(-0.3, min(0.3, lean * 0.6)) : 0))   // the bike leans into the bend, capped like the HUD project's film (~17°)
         cam.camera!.colorFringeStrength = CGFloat(0.25 * prefs.f(.retro) + glitchFx * 3 + 0.5 * fast * prefs.f(.blur))
         cam.camera!.vignettingIntensity = CGFloat(0.6 * prefs.f(.retro) + 0.3 * fast * prefs.f(.blur))
         cam.camera!.motionBlurIntensity = CGFloat(prefs.f(.blur) * fast)   // SceneKit blurs by how far each pixel moved since the last frame: the road, rails and hills streak out of the vanishing point, the sky and the car stay sharp
@@ -3707,7 +3720,7 @@ extension Game {
 final class AppDel: NSObject, NSApplicationDelegate {
     @objc func openSettings() { toggleSettings() }
     func applicationDidBecomeActive(_ n: Notification) { capture(true) }
-    func applicationDidResignActive(_ n: Notification) { capture(false) }
+    func applicationDidResignActive(_ n: Notification) { capture(false); input.boost = false }   // Shift let go in another app never reaches us
     func applicationWillTerminate(_ n: Notification) { capture(false) }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
 }
@@ -4069,6 +4082,7 @@ let game = Game()
 let view = GameView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
 view.scene = game.scene; view.pointOfView = game.cam; view.delegate = game
 view.preferredFramesPerSecond = 120; view.antialiasingMode = nomsaa ? .none : .multisampling4X; view.isPlaying = !demo
+if let sg = CommandLine.arguments.first(where: { $0.hasPrefix("--song=") }) { NowPlaying.shared.override = String(sg.dropFirst(7)) } else if !auto { NowPlaying.shared.start() }   // the song's name for the HUDs
 let cockpit = Cockpit(frame: view.bounds); cockpit.autoresizingMask = [.width, .height]; view.addSubview(cockpit)   // the parts of the cockpit or helmet that never move
 let hud = HUD(frame: view.bounds); hud.autoresizingMask = [.width, .height]; view.addSubview(hud)
 page = SettingsPage(frame: view.bounds); page.onClose = { toggleSettings() }

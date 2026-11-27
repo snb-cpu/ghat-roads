@@ -1,5 +1,5 @@
-// Generated: the HUD project's own drawing code (demo/src/led.js, oled.js with the S.status label, and the U8g2 glyphs it uses),
-// embedded so the app stays a single file to install. Do not edit by hand; regenerate from the HUD project if it changes.
+// Generated: the HUD project's own drawing code (demo/src/led.js and oled.js, each with one line exporting its font or panel; the U8g2 glyphs)
+// and Ghat Roads' song-name screens (song.js), embedded so the app stays a single file to install. Do not edit by hand.
 let hudLedJS = #"""
 // The car HUD's own drawing code (from car_hud/render.h via the simulator), wrapped for the browser.
 // LED.frame("S|45") / LED.frame("N|45|R|300m") -> 8 strings of 32 chars ("1" = lit). LED.word("HUD", cols) -> same, text centred, first `cols` columns only.
@@ -71,7 +71,7 @@ function word(s, cols) {
   text(s, Math.floor((W - (s.length * 6 - 1)) / 2), 1);
   return fb.map(r => Array.from(r).map((v, i) => (i < cols ? v : 0)).join(''));
 }
-return { frame: render, word: word };
+return { frame: render, word: word, font: FONT };   // Ghat Roads: the 5x7 font too, for the song-name marquee
 })();
 
 """#
@@ -260,10 +260,43 @@ let hudOledJS = #"""
       }
       return b;
     }
-    return { render };
+    return { render, Panel, scrollText };   // Ghat Roads: the panel and its scrolling text too, for the song-name screen
   }
   if (typeof module !== "undefined") module.exports = { make }; else root.OLED = { make };
 })(typeof window !== "undefined" ? window : globalThis);
+
+"""#
+let hudSongJS = #"""
+// Ghat Roads: the song that is playing, as the two HUDs show it (just the song name: no speed, no maps), drawn with the HUD project's own
+// font and panel code (led.js, oled.js), so it looks like the real hardware.
+//   HUDSONG.led(title, now)  -> the car HUD's 32 x 8 LED panel: 8 strings of "0"/"1", the title in the 5x7 font, a marquee when it does not fit
+//   HUDSONG.oled(title, now) -> the helmet HUD's 128 x 64 OLED page buffer (1024 bytes): the title alone, in the 9x15 font, scrolling if wide
+// Only plain ASCII can be shown (the HUD fonts have no Tamil, Malayalam, Kannada or Telugu letters); accents are dropped.
+(function (root) {
+  const clean = t => String(t || '').normalize('NFKD').replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim();
+  let OL = null;
+  root.HUDSONG = {
+    clean,
+    init(glyphs) { OL = root.OLED.make(glyphs); },
+    led(title, now) {
+      const t = clean(title).toUpperCase(), F = root.LED.font, cols = [];
+      for (const ch of t) { const c = ch.charCodeAt(0) - 32; for (let i = 0; i < 5; i++) cols.push(F[c * 5 + i] || 0); cols.push(0); }
+      if (cols.length) cols.pop();
+      const W = 32, loop = cols.length + 10, fit = cols.length <= W, off = fit ? -Math.floor((W - cols.length) / 2) : Math.floor(now / 80) % loop, rows = [];
+      for (let j = 0; j < 8; j++) {
+        let r = '';
+        for (let x = 0; x < W; x++) { const i = fit ? x + off : (x + off) % loop, v = i >= 0 && i < cols.length ? cols[i] : 0; r += j < 7 && (v >> j) & 1 ? '1' : '0'; }
+        rows.push(r);
+      }
+      return rows;
+    },
+    oled(title, now) {
+      const t = clean(title), o = new OL.Panel(); o.clear(); o.font('9x15_tf');
+      const w = o.strW(t); if (w <= 128) o.str((128 - w) >> 1, 38, t); else OL.scrollText(o, t, 38, now);
+      return o.b;
+    },
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
 
 """#
 let hudGlyphsJSON = #"""

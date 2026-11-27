@@ -17,9 +17,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1</string>
+	<string>1.2</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSApplicationCategoryType</key>
@@ -34,6 +34,8 @@
 	<string>NSApplication</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Ghat Roads listens to the music playing on this Mac so the sky, the moon and the lights can move to it. It only measures how loud the bass, mids and treble are. Nothing is recorded, saved or sent anywhere.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Ghat Roads shows the name of the song you are playing (in Spotify, Music, or a YouTube tab) on its heads-up display. It only reads the song's name; nothing is kept or sent.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Only used to hear your music through the speakers if this Mac's own sound is not available to the game. Nothing is recorded, saved or sent anywhere.</string>
 	<key>NSCameraUsageDescription</key>
