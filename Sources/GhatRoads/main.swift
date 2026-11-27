@@ -2798,7 +2798,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     var needsReset = false
     var regen = prefs.i(.regen), regenDelta = 0, lid: Float = 0, hingeFov: Float = 70, paused = false   // paused: the settings page is open
     var bike = false, lean: Float = 0, bodyNodes: [SCNNode] = [], shakeXY = SIMD2<Float>(0, 0)   // car or bike; how far the bike leans (+ = left); the old 3D car body; the cockpit layer's shake
-    let hudLock = NSLock(); var hudNavStore: (arr: String, dist: Float, street: String)? = nil, hudDangerStore: Float = 0   // written by the render thread, read by the HUD
+    let hudLock = NSLock(); var hudDangerStore: Float = 0   // written by the render thread, read by the HUD
 
     override init() {
         world.ensure(80)
@@ -2850,23 +2850,11 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     }
 
     func setBike(_ b: Bool) { if b != bike { bike = b; lean = 0; if frames > 0 { say(b ? "BIKE" : "CAR", for: 1.4) } } }
-    // the next bend worth an arrow on the HUD: tighter than ~70 m radius, within 400 m (a hairpin brings its number)
-    func nextBend() -> (arr: String, dist: Float, street: String)? {
-        world.ensure(hint + 205)
-        for j in hint + 1..<hint + 200 {
-            let k = wrap(world.path[j + 1].th - world.path[j].th) / world.step
-            guard abs(k) > 1 / 70 else { continue }
-            let hp = world.hairpins.first { abs($0.row - j) < 25 }
-            let street = hp.map { ghat.bends > 0 ? "HAIRPIN \($0.no % ghat.bends + 1)/\(ghat.bends)" : "HAIRPIN \($0.no + 1)" } ?? ghat.name
-            return (k > 0 ? "L" : "R", Float(j - hint) * world.step, street)
-        }
-        return nil
-    }
     func hudState() -> HudLayout.State {
-        hudLock.lock(); let nb = hudNavStore, dg = hudDangerStore; hudLock.unlock()
+        hudLock.lock(); let dg = hudDangerStore; hudLock.unlock()
         let banner = toast.hasPrefix("REGEN") ? "REGEN \(regen)" : (toast.count <= 9 ? toast : "")
         let song = NowPlaying.shared.title   // the bike's top bar shows it (or the ghat's name when nothing plays); the car HUD puts it up when a new one starts
-        return HudLayout.State(bike: bike, song: song, kmh: Int(v * 3.6), nav: nb, regen: regen, regenOn: input.regenKW > 2, danger: dg, steer: str, title: song.isEmpty ? ghat.name : song, banner: banner, bannerUntil: toastUntil * 1000)
+        return HudLayout.State(bike: bike, song: song, kmh: Int(v * 3.6), regen: regen, regenOn: input.regenKW > 2, danger: dg, steer: str, title: song.isEmpty ? ghat.name : song, banner: banner, bannerUntil: toastUntil * 1000)
     }
 
     // A brand-new random road, back at the start line: stopped, grip restored, hazards and traffic regenerated.
@@ -3276,7 +3264,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         frames += 1
         if debug && frames % 60 == 0 { print("frame \(frames) v=\(v) row=\(hint) lat=\(Int(((x - world.path[hint].x) * -cos(world.path[hint].th) + (z - world.path[hint].z) * sin(world.path[hint].th)) * 10) / 10) slope=\(Int(slope * 100) / 100) \(music.status) lvl=\(String(format: "%.4f", music.level)) eq=\(String(format: "%.2f/%.2f", music.maxB, music.maxT)) on=\(music.nBuf > 0 ? music.onB * 100 / music.nBuf : 0)%/\(music.nBuf > 0 ? music.onT * 100 / music.nBuf : 0)%"); music.maxB = 0; music.maxT = 0; music.onB = 0; music.onT = 0; music.nBuf = 0; fflush(stdout) }
         drive(dt)
-        let nb = nextBend(), dg = v / max(world.cornerSpeed(hint, ahead: 35), 1); hudLock.lock(); hudNavStore = nb; hudDangerStore = dg; hudLock.unlock()
+        let dg = v / max(world.cornerSpeed(hint, ahead: 35), 1); hudLock.lock(); hudDangerStore = dg; hudLock.unlock()
         updateScenes(t, dt)
         updateTraffic(dt)
         updateWalkers(t, dt)
@@ -3966,7 +3954,7 @@ if flags.contains("--droptest") {   // synthetic "music": bass level pattern wit
     exit(ok ? 0 : 1)
 }
 if flags.contains("--roadtest") {   // the mountain pass: real hairpins, real climbs, always making progress, nothing absurd
-    var ok = true, ends = Set<String>(), tightest: Float = 0.0001, steepest: Float = 0, hairpins = 0, spanSum: Float = 0, arrows = 0, arrowBad = 0
+    var ok = true, ends = Set<String>(), tightest: Float = 0.0001, steepest: Float = 0, hairpins = 0, spanSum: Float = 0
     for seed in 1...40 {
         worldSeed = seed; road = RoadShape()
         let w = World(); w.ensure(2000)   // 4 km
@@ -3980,7 +3968,6 @@ if flags.contains("--roadtest") {   // the mountain pass: real hairpins, real cl
             if !w.path[i].x.isFinite || !w.path[i].y.isFinite || !w.path[i].z.isFinite { bad = true }
         }
         let n = w.segs.filter { $0.dir != 0 && $0.s0 < 3900 }.count
-        for h in w.hairpins where h.row + 30 < 2000 { arrows += 1; if (wrap(w.path[h.row + 30].th - w.path[h.row].th) > 0) != (h.dir > 0) { arrowBad += 1 } }   // the HUD's arrow (Game.nextBend: th rising = L) agrees with the hairpin signs (dir > 0 = ◀)
         let calmStart = (1..<100).allSatisfy { abs(w.path[$0].th - w.path[$0 - 1].th) / w.step < 0.001 }   // the first 200 m run dead straight
         ends.insert("\(Int(w.path[1000].x / 5)),\(Int(w.path[1000].z / 5))")
         steepest = max(steepest, grade); hairpins += n; spanSum += hi - lo
@@ -3988,7 +3975,6 @@ if flags.contains("--roadtest") {   // the mountain pass: real hairpins, real cl
             ok = false; print("FAIL seed \(seed): tightest R \(Int(1 / maxK)) m, nonfinite \(bad), calmStart \(calmStart), slid back \(Int(back)) m, \(n) hairpins, height span \(Int(hi - lo)) m (low \(Int(lo))), steepest \(grade)")
         }
     }
-    print("HUD arrows: \(arrows) hairpins, \(arrowBad) pointing the other way from their signs"); if arrowBad > 0 { ok = false }
     print(String(format: "road feel: tightest bend R = %.0f m, steepest grade %.0f%%, %.1f hairpins per 4 km, height span %.0f m on average", 1 / tightest, steepest * 100, Float(hairpins) / 40, spanSum / 40))
     print("roadtest: 40 seeds, \(ends.count) different road shapes by 2 km, hairpin/elevation/progress checks -> \(ok && ends.count >= 36 ? "PASS" : "FAIL")")
     exit(ok && ends.count >= 36 ? 0 : 1)
@@ -4127,7 +4113,6 @@ if !auto { helpUntil = ProcessInfo.processInfo.systemUptime + 18; say("\(ghat.na
 if let out = CommandLine.arguments.first(where: { $0.hasPrefix("--hudshot=") })?.dropFirst(10) {   // test aid (use with --auto): the HUD with the help card, a line of news and the regen read-out, over a dark page
     helpUntil = .infinity; say("\(ghat.name)   ·   \(ghat.native)   ·   \(ghat.state)", for: 99); input.regen = 3; input.regenKW = 84; input.speed = 6
     let h = HUD(frame: NSRect(x: 0, y: 0, width: 1280, height: 800)), ck = Cockpit(frame: h.frame); ck.bike = game.bike
-    game.hudLock.lock(); game.hudNavStore = game.nextBend() ?? (arr: "R", dist: 150, street: "HAIRPIN 7/36"); game.hudLock.unlock()
     let under = CommandLine.arguments.first(where: { $0.hasPrefix("--over=") }).flatMap { NSImage(contentsOfFile: String($0.dropFirst(7))) }   // test aid: draw over a demo frame instead of the dark page
     if under != nil { helpUntil = 0; say("", for: 0) }
     let img = NSImage(size: h.bounds.size, flipped: false) { r in NSColor(red: 0.05, green: 0.03, blue: 0.12, alpha: 1).setFill(); r.fill(); under?.draw(in: r); if let ci = ck.image(scale: 1) { NSGraphicsContext.current?.cgContext.draw(ci, in: r) }; h.draw(r); return true }

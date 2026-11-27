@@ -1,7 +1,8 @@
 // The HUD project's layout, as in its demo film, for both vehicles:
 //   car:  roof, A-pillars, rear-view mirror and dash, a steering wheel on the right that turns with yours, the car HUD's 32 x 8 orange LED
 //         panel, small and low on the windshield (the speed, and the song's name for a moment when a new one starts);
-//   bike: the helmet's brow, visor streaks and chin bar, the helmet HUD's 128 x 64 OLED on the visor, and its three status LEDs.
+//   bike: the helmet's brow, visor streaks and chin bar, the helmet HUD's 128 x 64 OLED on the visor (its speed screen, with the song or the
+//         ghat's name along the top; no maps: never the turn screens), and its three status LEDs.
 // The LED and OLED pictures come from the HUD project's own code (HUDAssets.swift: led.js, oled.js, its U8g2 glyphs), run unchanged in
 // JavaScriptCore, so they match the real firmware. The parts that never move are drawn once into the Cockpit view's layer; the HUD view
 // draws the moving parts every frame. All drawing here uses canvas coordinates: points, y down.
@@ -41,7 +42,6 @@ final class HudCode {
     }
 }
 
-func hudDist(_ d: Float) -> String { d >= 995 ? String(format: "%.1fk", d / 1000) : (d < 100 ? "\(max(10, Int((d / 10).rounded()) * 10))m" : "\(Int((d / 50).rounded()) * 50)m") }
 private let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 private func col(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a) }
 private func gradient(_ stops: [(CGFloat, CGColor)]) -> CGGradient { CGGradient(colorsSpace: srgb, colors: stops.map { $0.1 } as CFArray, locations: stops.map { $0.0 })! }
@@ -105,7 +105,7 @@ final class Cockpit: NSView {
 enum HudLayout {
     static func oledBox(_ W: CGFloat, _ H: CGFloat) -> (x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, s: CGFloat) { let s = W * 0.0018; return (W * 0.535 - 64 * s, H * 0.855 - 64 * s, 128 * s, 64 * s, s) }
     static let glow = sprite(col(255, 106, 43), 64), core = sprite(col(255, 160, 112), 32)
-    struct State { var bike: Bool, song: String, kmh: Int, nav: (arr: String, dist: Float, street: String)?, regen: Int, regenOn: Bool, danger: Float, steer: Float, title: String, banner: String, bannerUntil: Double }
+    struct State { var bike: Bool, song: String, kmh: Int, regen: Int, regenOn: Bool, danger: Float, steer: Float, title: String, banner: String, bannerUntil: Double }
     // g: the HUD view's context, already flipped to canvas coordinates
     static func draw(_ g: CGContext, _ W: CGFloat, _ H: CGFloat, _ st: State) {
         let now = ProcessInfo.processInfo.systemUptime * 1000
@@ -136,9 +136,9 @@ enum HudLayout {
     private static var lowCtx = CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     private static func visor(_ g: CGContext, _ W: CGFloat, _ H: CGFloat, _ st: State, _ now: Double) {
         let o = oledBox(W, H), banner = now < st.bannerUntil ? st.banner : ""
-        let s: [String: Any] = ["connected": true, "playing": true, "title": st.title, "artist": "", "vol": st.regen * 15 / 4, "navSpd": "\(st.kmh)", "navDist": st.nav.map { hudDist($0.dist) } ?? "",
-                                "navStreet": st.nav?.street ?? "", "navArr": st.nav?.arr ?? "", "navAt": now, "bannerText": banner, "bannerUntil": banner.isEmpty ? 0 : st.bannerUntil, "mirX": false, "mirY": false, "status": "R\(st.regen)"]
-        let key = "\(st.kmh)|\(st.nav?.arr ?? "")|\(s["navDist"]!)|\(st.nav?.street ?? "")|\(banner)|\(st.regen)|\(Int(now / 40))"
+        let s: [String: Any] = ["connected": true, "playing": true, "title": st.title, "artist": "", "vol": st.regen * 15 / 4, "navSpd": "\(st.kmh)", "navDist": "",
+                                "navStreet": "", "navArr": "", "navAt": now, "bannerText": banner, "bannerUntil": banner.isEmpty ? 0 : st.bannerUntil, "mirX": false, "mirY": false, "status": "R\(st.regen)"]
+        let key = "\(st.kmh)|\(st.title)|\(banner)|\(st.regen)|\(Int(now / 40))"
         let buf = HudCode.shared.oled(s, now: now, key: key)
         var px = [UInt8](repeating: 0, count: 128 * 64 * 4)
         for p in 0..<8 { for c in 0..<128 { let v = buf[p * 128 + c]; if v == 0 { continue }; for k in 0..<8 where (v >> UInt8(k)) & 1 == 1 { let i = ((p * 8 + k) * 128 + c) * 4; px[i] = 234; px[i + 1] = 242; px[i + 2] = 255; px[i + 3] = 255 } } }
