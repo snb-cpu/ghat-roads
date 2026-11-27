@@ -52,7 +52,7 @@ let input = Input()
 // One table drives everything: the defaults, what is saved, and the rows of the settings page (Esc). Options marked `road` shape the
 // world itself, so they take effect on the next road (closing the page starts one if any of them changed).
 enum O: String, CaseIterable {
-    case units, steer, regen, haptics
+    case vehicle, steer, regen, haptics
     case fovAuto, fov, speedFov, shake, blur
     case headOn, headGain, headSmooth, headFlipX, headFlipY
     case skyline, meteors, motes
@@ -66,7 +66,7 @@ struct Spec { var sec: String, title: String, kind: Kind, def: Double, road = fa
 func spec(_ o: O) -> Spec {
     let amount = ["None", "Few", "Normal", "Many"]
     switch o {
-    case .units: return Spec(sec: "DRIVING", title: "Speed units", kind: .choice(["km/h", "mph"]), def: 0)
+    case .vehicle: return Spec(sec: "DRIVING", title: "Vehicle (V)", kind: .choice(["Car", "Bike"]), def: 0)
     case .steer: return Spec(sec: "DRIVING", title: "Steering sensitivity", kind: .slider(0.6, 1.6, 0.05), def: 1, fmt: "%.2f×")
     case .regen: return Spec(sec: "DRIVING", title: "Regen braking (0 to 4)", kind: .slider(0, 4, 1), def: 2, fmt: "%.0f")
     case .haptics: return Spec(sec: "DRIVING", title: "Trackpad haptics", kind: .toggle, def: 1)
@@ -195,6 +195,7 @@ final class GameView: SCNView {
         if e.isARepeat || settingsOpen { return }   // Esc (the settings page) is caught by the key monitor in the App section
         switch e.keyCode {
         case 3: window?.toggleFullScreen(nil)
+        case 9: flip(.vehicle)                     // V: car or bike
         case 15: game.needsReset = true            // R: restart the run
         case 11: game.flashRequested = true        // B: flash the disco beams now
         case 17: flip(.headOn)                     // T: head tracking on/off
@@ -675,6 +676,10 @@ final class MusicListener: NSObject, SCStreamOutput, SCStreamDelegate {
 final class HUD: NSView {
     override func hitTest(_ p: NSPoint) -> NSView? { nil }
     override func draw(_ r: NSRect) {
+        if let g = NSGraphicsContext.current?.cgContext {   // the HUD project's displays and the moving parts of the cockpit or the visor (HUDLayout.swift)
+            g.saveGState(); g.translateBy(x: 0, y: bounds.height); g.scaleBy(x: 1, y: -1)
+            HudLayout.draw(g, bounds.width, bounds.height, game.hudState()); g.restoreGState()
+        }
         let box = NSRect(x: 24, y: 24, width: 260, height: 170)
         func R(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat) -> NSRect {   // pad space (0...1) -> HUD box
             NSRect(x: box.minX + x0 * box.width, y: box.minY + y0 * box.height, width: (x1 - x0) * box.width, height: (y1 - y0) * box.height)
@@ -700,16 +705,13 @@ final class HUD: NSView {
             let c = R(CGFloat(f.x), CGFloat(f.y), CGFloat(f.x), CGFloat(f.y)).origin
             NSBezierPath(ovalIn: NSRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)).fill()
         }
-        let mph = prefs.i(.units) == 1
-        let txt = "\(Int(input.speed * (mph ? 2.23694 : 3.6)))" as NSString
-        txt.draw(at: NSPoint(x: 304, y: 44), withAttributes: [.font: NSFont.systemFont(ofSize: 54, weight: .heavy), .foregroundColor: NSColor.white])
         let rk = input.regenKW, live = rk > 2   // the motor is braking right now: the pips light up and the power it wins back shows under them
-        ("REGEN \(input.regen)" as NSString).draw(at: NSPoint(x: 440, y: 74), withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: live ? NSColor.systemTeal : NSColor(white: 1, alpha: 0.5)])
+        ("REGEN \(input.regen)" as NSString).draw(at: NSPoint(x: 304, y: 74), withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: live ? NSColor.systemTeal : NSColor(white: 1, alpha: 0.5)])
         for i in 0..<4 {
             (i < input.regen ? (live ? NSColor(red: 0.55, green: 1, blue: 0.95, alpha: 1) : NSColor.systemTeal) : NSColor(white: 1, alpha: 0.15)).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 440 + CGFloat(i) * 16, y: 52, width: 12, height: 18), xRadius: 3, yRadius: 3).fill()
+            NSBezierPath(roundedRect: NSRect(x: 304 + CGFloat(i) * 16, y: 52, width: 12, height: 18), xRadius: 3, yRadius: 3).fill()
         }
-        if live { ("⚡ \(Int(rk)) kW back" as NSString).draw(at: NSPoint(x: 440, y: 30), withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold), .foregroundColor: NSColor.systemTeal]) }
+        if live { ("⚡ \(Int(rk)) kW back" as NSString).draw(at: NSPoint(x: 304, y: 30), withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold), .foregroundColor: NSColor.systemTeal]) }
         let hinge = input.lid > 0 ? "HINGE \(Int(input.lid))° → FOV \(Int(input.fov))°" : "HINGE n/a"
         ("\(hinge) · \(music.status) · \(head.status) · HAPTICS \(Haptics.on ? "on" : "off") · ALT \(Int(input.alt)) m · \(ghat.name) · ROAD #\(worldSeed)" as NSString).draw(at: NSPoint(x: box.minX + 2, y: box.maxY + 20), withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.4)])
         let msg = ProcessInfo.processInfo.systemUptime < toastUntil ? toast : ""
@@ -719,7 +721,6 @@ final class HUD: NSView {
             NSColor(white: 0, alpha: 0.55).setFill(); NSBezierPath(roundedRect: box2, xRadius: 12, yRadius: 12).fill()
             (msg as NSString).draw(in: box2.insetBy(dx: 12, dy: 11), withAttributes: [.font: NSFont.systemFont(ofSize: 16, weight: .bold), .foregroundColor: NSColor.systemTeal, .paragraphStyle: para])
         }
-        ((mph ? "mph" : "km/h") as NSString).draw(at: NSPoint(x: 306, y: 28), withAttributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor(white: 1, alpha: 0.7)])
         let now = ProcessInfo.processInfo.systemUptime
         if input.speed > 9 && helpUntil > now + 1.5 && helpUntil < now + 30 { helpUntil = now + 1.5 }   // you are driving: the launch card has done its job
         if now < helpUntil {   // how to drive, in one card
@@ -734,7 +735,7 @@ final class HUD: NSView {
                                             ("GO · STOP", "right half: slide up to go, down to brake      (or  ↑ ↓  /  W S)"),
                                             ("REGEN", "[  ]  or  Q  E : how hard the motor brakes when you lift"),
                                             ("HORN", "Space : traffic ahead in your lane moves over"),
-                                            ("ROAD", "R : a new ghat      F : full screen      Esc : settings      ? : this card"),
+                                            ("ROAD", "R : a new ghat    V : car or bike    F : full screen    Esc : settings    ? : this card"),
                                             ("MUSIC", "play a song in any app: the sky, the moon and the lights move to it")]
             for (k, r) in rows.enumerated() {
                 let y = card.maxY - 122 - CGFloat(k) * 29
@@ -762,6 +763,7 @@ func nudge(_ o: O, _ d: Double) { if case .slider(let lo, let hi, _) = spec(o).k
 func applyPref(_ o: O) {
     switch o {
     case .haptics: Haptics.on = prefs.on(.haptics)
+    case .vehicle: game.setBike(prefs.i(.vehicle) == 1)
     case .regen: game.regen = prefs.i(.regen); input.regen = game.regen
     case .headOn: head.set(prefs.on(.headOn))
     case .headFlipX: head.invYaw = prefs.on(.headFlipX)
@@ -2784,6 +2786,8 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     var peakAir: Float = 0, offRoad = false, rumbleT: Float = 0
     var needsReset = false
     var regen = prefs.i(.regen), regenDelta = 0, lid: Float = 0, hingeFov: Float = 70, paused = false   // paused: the settings page is open
+    var bike = false, lean: Float = 0, bodyNodes: [SCNNode] = [], shakeXY = SIMD2<Float>(0, 0)   // car or bike; how far the bike leans (+ = left); the old 3D car body; the cockpit layer's shake
+    let hudLock = NSLock(); var hudNavStore: (arr: String, dist: Float, street: String)? = nil, hudDangerStore: Float = 0   // written by the render thread, read by the HUD
 
     override init() {
         world.ensure(80)
@@ -2812,6 +2816,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         carNode.addChildNode(box(1.9, 0.6, 4.2, NSColor(red: 0.02, green: 0.02, blue: 0.04, alpha: 1), [0, 0.65, 0]))   // the brick
         for sx: Float in [-1, 1] { let r = box(0.06, 0.04, 4.2, cyan, [sx * 0.94, 0.96, 0]); r.geometry!.materials = [hoodMat]; carNode.addChildNode(r) }   // hood rails: the cabin's speed gauge
         carNode.addChildNode(box(1.9, 0.04, 0.06, orange, [0, 0.96, 2.09]))                                           // nose
+        let camNode = cam; bodyNodes = carNode.childNodes.filter { $0 !== camNode }; for n in bodyNodes { n.isHidden = true }   // the cockpit (car) or the helmet (bike) is drawn over the view instead (HUDLayout.swift)
         scene.rootNode.addChildNode(carNode)
         scene.rootNode.addChildNode(dust.node)   // the motes are born in a box ahead of the car and then stay where they are in the world
         let dome = makeSkyDome(); domeMat = dome.material
@@ -2831,6 +2836,25 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         let fp = SCNPlane(width: 8000, height: 8000); fp.materials = [fm]
         floorNode.geometry = fp; floorNode.eulerAngles.x = -.pi / 2; floorNode.position.y = CGFloat(floorY)
         scene.rootNode.addChildNode(floorNode)
+    }
+
+    func setBike(_ b: Bool) { if b != bike { bike = b; lean = 0; if frames > 0 { say(b ? "BIKE" : "CAR", for: 1.4) } } }
+    // the next bend worth an arrow on the HUD: tighter than ~70 m radius, within 400 m (a hairpin brings its number)
+    func nextBend() -> (arr: String, dist: Float, street: String)? {
+        world.ensure(hint + 205)
+        for j in hint + 1..<hint + 200 {
+            let k = wrap(world.path[j + 1].th - world.path[j].th) / world.step
+            guard abs(k) > 1 / 70 else { continue }
+            let hp = world.hairpins.first { abs($0.row - j) < 25 }
+            let street = hp.map { ghat.bends > 0 ? "HAIRPIN \($0.no % ghat.bends + 1)/\(ghat.bends)" : "HAIRPIN \($0.no + 1)" } ?? ghat.name
+            return (k > 0 ? "L" : "R", Float(j - hint) * world.step, street)
+        }
+        return nil
+    }
+    func hudState() -> HudLayout.State {
+        hudLock.lock(); let nb = hudNavStore, dg = hudDangerStore; hudLock.unlock()
+        let banner = toast.hasPrefix("REGEN") ? "REGEN \(regen)" : (toast.count <= 9 ? toast : "")
+        return HudLayout.State(bike: bike, kmh: Int(v * 3.6), nav: nb, regen: regen, regenOn: input.regenKW > 2, danger: dg, steer: str, title: ghat.name, banner: banner, bannerUntil: toastUntil * 1000)
     }
 
     // A brand-new random road, back at the start line: stopped, grip restored, hazards and traffic regenerated.
@@ -3038,7 +3062,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         if spawnT <= 0 && traffic.reduce(0, { $0 + ($1.role == 0 ? 1 : 0) }) < [0, 5, 10, 16][min(prefs.i(.traffic), 3)] { spawnTraffic(ps, manners) }   // new cars appear ahead, inside the fog
         // what the drivers see: every vehicle, every prop and animal (standing still), and us
         var obs = traffic.map { Obs(s: $0.s, o: $0.o, dir: $0.role == 0 ? $0.dir : 0, v: $0.role == 0 ? $0.v : 0, len: $0.len, wid: $0.wid, alive: $0.dead < 0, wrong: $0.wrongWay) }
-        obs.append(Obs(s: pS, o: pLat, dir: 1, v: v, len: 4.2, wid: 1.9, alive: true))
+        obs.append(Obs(s: pS, o: pLat, dir: 1, v: v, len: bike ? 2.1 : 4.2, wid: bike ? 0.8 : 1.9, alive: true))
         for i in traffic.indices {
             var c = traffic[i]
             if c.dead >= 0 {   // wrecked: flicker out, Tron style
@@ -3065,7 +3089,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         }
         for i in traffic.indices where traffic[i].dead < 0 {   // did we hit anything? a rounded box around each, in our frame
             let c = traffic[i], q = roadPoint(c.s, c.o), dx = q.x - x, dz = q.z - z, dy = q.y - (y + air)
-            let ahead = abs(dx * sin(th) + dz * cos(th)) / (c.len / 2 + 1.1), side = abs(-dx * cos(th) + dz * sin(th)) / (c.wid / 2 + 0.8)
+            let ahead = abs(dx * sin(th) + dz * cos(th)) / (c.len / 2 + (bike ? 1.0 : 1.1)), side = abs(-dx * cos(th) + dz * sin(th)) / (c.wid / 2 + (bike ? 0.4 : 0.8))
             guard abs(dy) < 3, pow(ahead, 4) + pow(side, 4) < 1 else { continue }
             traffic[i].dead = 0
             let rear = c.role == 0 && c.dir > 0, k = c.crash
@@ -3129,8 +3153,8 @@ final class Game: NSObject, SCNSceneRendererDelegate {
             func gapIn(_ lane: Float, _ reach: Float, behind: Float = 3) -> (gap: Float, v: Float)? {   // the room before the nearest thing in the way in that lane
                 var best: (gap: Float, v: Float)? = nil
                 for o in traffic where o.dead < 0 {
-                    let gap = o.s - me.s - (o.len + 4.2) / 2, way = o.dir < 0 ? 20 + (max(v, 14) + o.v) * 1.6 : reach   // head-on things need more room (it will be doing at least 14 m/s by then)
-                    guard gap > -behind, gap < way, abs(o.o - lane) < (o.wid + 1.9) / 2 + 0.05, !(o.role == 0 && o.dir > 0 && o.v > v - 0.5) else { continue }
+                    let gap = o.s - me.s - (o.len + (bike ? 2.1 : 4.2)) / 2, way = o.dir < 0 ? 20 + (max(v, 14) + o.v) * 1.6 : reach   // head-on things need more room (it will be doing at least 14 m/s by then)
+                    guard gap > -behind, gap < way, abs(o.o - lane) < (o.wid + (bike ? 0.8 : 1.9)) / 2 + 0.05, !(o.role == 0 && o.dir > 0 && o.v > v - 0.5) else { continue }
                     if best == nil || gap < best!.gap { best = (gap, o.dir < 0 ? 0 : o.v) }
                 }
                 return best
@@ -3148,8 +3172,8 @@ final class Game: NSObject, SCNSceneRendererDelegate {
             }
             let q = world.path[hint + 3 + Int(v * 0.25)], qx = q.x - cos(q.th) * apS, qz = q.z + sin(q.th) * apS
             let dx = qx - x, dz = qz - z, d = max((dx * dx + dz * dz).squareRoot(), 1)
-            let lock = max(min(0.6 / (1 + v / 16), atan(20 * 2.8 / max(v * v, 1))), 0.02)
-            let delta = atan(2 * 2.8 * sin(wrap(atan2(dx, dz) - th)) / d)   // wheel angle of the circle through the aim point (+ = left)
+            let wb: Float = bike ? 1.5 : 2.8, lock = max(min((bike ? 0.75 : 0.6) / (1 + v / 16), atan(20 * wb / max(v * v, 1))), 0.02)
+            let delta = atan(2 * wb * sin(wrap(atan2(dx, dz) - th)) / d)   // wheel angle of the circle through the aim point (+ = left)
             st = delta == 0 ? 0 : -(delta > 0 ? 1 : -1) * pow(min(abs(delta) / lock, 1), 1 / 1.4)
             var kmax: Float = 0
             for j in hint + 2..<hint + 60 { kmax = max(kmax, abs(wrap(world.path[j].th - world.path[j - 1].th)) / world.step) }
@@ -3183,20 +3207,21 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         let g = air > 0.02 ? 0 : grip   // no throttle, brake or steering in the air; they fade back in after landing
 
         let rg = v > 0.2 ? regenDecel[regen] * (1 - smooth(0, 0.25, thr)) * g : 0   // regen: the motor brakes when you lift, and lets go as the pedal comes on (so it never fights the throttle)
-        var a = thr * g * 11 * (1 - v / 52) - 0.0011 * v * v - (v > 0.2 ? 0.3 : 0) - 9.8 * slope - rg
+        var a = thr * g * (bike ? 14 : 11) * (1 - v / (bike ? 46 : 52)) - 0.0011 * v * v - (v > 0.2 ? 0.3 : 0) - 9.8 * slope - rg
         if v > 0.1 { a -= brk * g * 30 }
         var h = hint
         let lat0 = world.sample(x, z, &h).lat
         if abs(lat0) > 4.4 { a -= 5 + v * 0.25 }   // off the lit road
         v = max(0, v + a * dt)
 
-        snd.freq = 150 + v * 30; snd.load = thr; snd.wind = v / 52
+        snd.freq = bike ? 210 + v * 42 : 150 + v * 30; snd.load = thr; snd.wind = v / 52
         input.regenKW = rg * v * 1.7; snd.regen = clamp(rg / 6.2) * clamp(v / 10)   // what the motor is winning back (a 1.7 t car), for the HUD; and its whine
 
         // steering: finer near centre, and capped so it never exceeds ~20 m/s^2 lateral
-        let lock = min(0.6 / (1 + v / 16), atan(20 * 2.8 / max(v * v, 1))) * g
+        let wb: Float = bike ? 1.5 : 2.8, lock = min((bike ? 0.75 : 0.6) / (1 + v / 16), atan(20 * wb / max(v * v, 1))) * g   // wheelbase: a bike turns tighter
         th += slip * (1 - g) * min(v / 25, 1) * 0.45 * dt   // no grip: the nose wanders
-        th -= v / 2.8 * tan((str < 0 ? -1 : 1) * pow(abs(str), 1.4) * lock) * dt
+        let yawRate = -v / wb * tan((str < 0 ? -1 : 1) * pow(abs(str), 1.4) * lock); th += yawRate * dt
+        lean += (atan(v * yawRate / 9.8) - lean) * (1 - exp(-dt * 6))   // how far a bike must lean to hold this line
         x += sin(th) * v * dt; z += cos(th) * v * dt
 
         let s = world.sample(x, z, &hint)
@@ -3238,6 +3263,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         frames += 1
         if debug && frames % 60 == 0 { print("frame \(frames) v=\(v) row=\(hint) lat=\(Int(((x - world.path[hint].x) * -cos(world.path[hint].th) + (z - world.path[hint].z) * sin(world.path[hint].th)) * 10) / 10) slope=\(Int(slope * 100) / 100) \(music.status) lvl=\(String(format: "%.4f", music.level)) eq=\(String(format: "%.2f/%.2f", music.maxB, music.maxT)) on=\(music.nBuf > 0 ? music.onB * 100 / music.nBuf : 0)%/\(music.nBuf > 0 ? music.onT * 100 / music.nBuf : 0)%"); music.maxB = 0; music.maxT = 0; music.onB = 0; music.onT = 0; music.nBuf = 0; fflush(stdout) }
         drive(dt)
+        let nb = nextBend(), dg = v / max(world.cornerSpeed(hint, ahead: 35), 1); hudLock.lock(); hudNavStore = nb; hudDangerStore = dg; hudLock.unlock()
         updateScenes(t, dt)
         updateTraffic(dt)
         updateWalkers(t, dt)
@@ -3250,12 +3276,15 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         shake *= exp(-dt * 5); glitchFx *= exp(-dt * 3)
         let fast = smooth(14, 38, v)   // 0 under ~50 km/h, 1 at ~137: how much of the speed look (blur, wider view, dark corners, colour fringes, a little road rumble) is on
         let sk = (shake + 0.05 * fast) * prefs.f(.shake)
+        shakeXY = [Float.random(in: -1...1) * sk * 4, Float.random(in: -1...1) * sk * 3]
         carNode.position = vec([x, y + air, z])
         carNode.eulerAngles = SCNVector3(CGFloat(-pitch - vy * 0.025), CGFloat(th), CGFloat(-str * v * 0.004 + sin(Float(t) * 38) * sk * 0.03))
         head.update(dt, now: ProcessInfo.processInfo.systemUptime)
         // the car's +x is its LEFT, so leaning right moves the camera to -x; a positive yaw (turn right) rotates the view the other way round the camera's y
-        cam.position = SCNVector3(.random(in: -1...1) * CGFloat(sk) * 0.12 - CGFloat(head.lx) + CGFloat(camAid.x), 1.45 + .random(in: -1...1) * CGFloat(sk) * 0.1 + CGFloat(head.ly) + CGFloat(camAid.y), -0.3 + CGFloat(head.lz) + CGFloat(camAid.z))
-        cam.eulerAngles = SCNVector3(CGFloat(-0.04 + head.pitch), CGFloat.pi - CGFloat(head.yaw + yawAid), 0)
+        let bob = bike ? sin(Float(t) * 11) * 0.006 * min(1, v / 8) * 1.6 * prefs.f(.shake) : 0   // the rider's head bob, as in the HUD project's film
+        let eyeX: Float = bike ? 0 : -0.42, eyeY: Float = bike ? 1.45 : 1.2
+        cam.position = SCNVector3(CGFloat(eyeX) + .random(in: -1...1) * CGFloat(sk) * 0.12 - CGFloat(head.lx) + CGFloat(camAid.x), CGFloat(eyeY + bob) + .random(in: -1...1) * CGFloat(sk) * 0.1 + CGFloat(head.ly) + CGFloat(camAid.y), -0.3 + CGFloat(head.lz) + CGFloat(camAid.z))
+        cam.eulerAngles = SCNVector3(CGFloat(-0.04 + head.pitch), CGFloat.pi - CGFloat(head.yaw + yawAid), CGFloat(bike ? max(-0.3, min(0.3, lean * 0.6)) : 0))   // the bike leans into the bend, capped like the HUD project's film (~17°)
         cam.camera!.colorFringeStrength = CGFloat(0.25 * prefs.f(.retro) + glitchFx * 3 + 0.5 * fast * prefs.f(.blur))
         cam.camera!.vignettingIntensity = CGFloat(0.6 * prefs.f(.retro) + 0.3 * fast * prefs.f(.blur))
         cam.camera!.motionBlurIntensity = CGFloat(prefs.f(.blur) * fast)   // SceneKit blurs by how far each pixel moved since the last frame: the road, rails and hills streak out of the vanishing point, the sky and the car stay sharp
@@ -3924,7 +3953,7 @@ if flags.contains("--droptest") {   // synthetic "music": bass level pattern wit
     exit(ok ? 0 : 1)
 }
 if flags.contains("--roadtest") {   // the mountain pass: real hairpins, real climbs, always making progress, nothing absurd
-    var ok = true, ends = Set<String>(), tightest: Float = 0.0001, steepest: Float = 0, hairpins = 0, spanSum: Float = 0
+    var ok = true, ends = Set<String>(), tightest: Float = 0.0001, steepest: Float = 0, hairpins = 0, spanSum: Float = 0, arrows = 0, arrowBad = 0
     for seed in 1...40 {
         worldSeed = seed; road = RoadShape()
         let w = World(); w.ensure(2000)   // 4 km
@@ -3938,6 +3967,7 @@ if flags.contains("--roadtest") {   // the mountain pass: real hairpins, real cl
             if !w.path[i].x.isFinite || !w.path[i].y.isFinite || !w.path[i].z.isFinite { bad = true }
         }
         let n = w.segs.filter { $0.dir != 0 && $0.s0 < 3900 }.count
+        for h in w.hairpins where h.row + 30 < 2000 { arrows += 1; if (wrap(w.path[h.row + 30].th - w.path[h.row].th) > 0) != (h.dir > 0) { arrowBad += 1 } }   // the HUD's arrow (Game.nextBend: th rising = L) agrees with the hairpin signs (dir > 0 = ◀)
         let calmStart = (1..<100).allSatisfy { abs(w.path[$0].th - w.path[$0 - 1].th) / w.step < 0.001 }   // the first 200 m run dead straight
         ends.insert("\(Int(w.path[1000].x / 5)),\(Int(w.path[1000].z / 5))")
         steepest = max(steepest, grade); hairpins += n; spanSum += hi - lo
@@ -3945,6 +3975,7 @@ if flags.contains("--roadtest") {   // the mountain pass: real hairpins, real cl
             ok = false; print("FAIL seed \(seed): tightest R \(Int(1 / maxK)) m, nonfinite \(bad), calmStart \(calmStart), slid back \(Int(back)) m, \(n) hairpins, height span \(Int(hi - lo)) m (low \(Int(lo))), steepest \(grade)")
         }
     }
+    print("HUD arrows: \(arrows) hairpins, \(arrowBad) pointing the other way from their signs"); if arrowBad > 0 { ok = false }
     print(String(format: "road feel: tightest bend R = %.0f m, steepest grade %.0f%%, %.1f hairpins per 4 km, height span %.0f m on average", 1 / tightest, steepest * 100, Float(hairpins) / 40, spanSum / 40))
     print("roadtest: 40 seeds, \(ends.count) different road shapes by 2 km, hairpin/elevation/progress checks -> \(ok && ends.count >= 36 ? "PASS" : "FAIL")")
     exit(ok && ends.count >= 36 ? 0 : 1)
@@ -4038,9 +4069,13 @@ let game = Game()
 let view = GameView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
 view.scene = game.scene; view.pointOfView = game.cam; view.delegate = game
 view.preferredFramesPerSecond = 120; view.antialiasingMode = nomsaa ? .none : .multisampling4X; view.isPlaying = !demo
+let cockpit = Cockpit(frame: view.bounds); cockpit.autoresizingMask = [.width, .height]; view.addSubview(cockpit)   // the parts of the cockpit or helmet that never move
 let hud = HUD(frame: view.bounds); hud.autoresizingMask = [.width, .height]; view.addSubview(hud)
 page = SettingsPage(frame: view.bounds); page.onClose = { toggleSettings() }
-Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in hud.needsDisplay = true }
+Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in
+    hud.needsDisplay = true; cockpit.bike = game.bike
+    CATransaction.begin(); CATransaction.setDisableActions(true); cockpit.layer?.setAffineTransform(CGAffineTransform(translationX: CGFloat(game.shakeXY.x), y: CGFloat(game.shakeXY.y))); CATransaction.commit()
+}
 
 if let look = CommandLine.arguments.first(where: { $0.hasPrefix("--look=") })?.dropFirst(7) {   // test aid: park the car just before the first crater / walker
     let kind = look == "walker" ? 1 : 0
@@ -4077,8 +4112,11 @@ for o in O.allCases where o != .headOn { applyPref(o) }   // push the saved sett
 if !auto { helpUntil = ProcessInfo.processInfo.systemUptime + 18; say("\(ghat.name)   ·   \(ghat.native)   ·   \(ghat.state)", for: 7) }
 if let out = CommandLine.arguments.first(where: { $0.hasPrefix("--hudshot=") })?.dropFirst(10) {   // test aid (use with --auto): the HUD with the help card, a line of news and the regen read-out, over a dark page
     helpUntil = .infinity; say("\(ghat.name)   ·   \(ghat.native)   ·   \(ghat.state)", for: 99); input.regen = 3; input.regenKW = 84; input.speed = 6
-    let h = HUD(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
-    let img = NSImage(size: h.bounds.size, flipped: false) { r in NSColor(red: 0.05, green: 0.03, blue: 0.12, alpha: 1).setFill(); r.fill(); h.draw(r); return true }
+    let h = HUD(frame: NSRect(x: 0, y: 0, width: 1280, height: 800)), ck = Cockpit(frame: h.frame); ck.bike = game.bike
+    game.hudLock.lock(); game.hudNavStore = game.nextBend() ?? (arr: "R", dist: 150, street: "HAIRPIN 7/36"); game.hudLock.unlock()
+    let under = CommandLine.arguments.first(where: { $0.hasPrefix("--over=") }).flatMap { NSImage(contentsOfFile: String($0.dropFirst(7))) }   // test aid: draw over a demo frame instead of the dark page
+    if under != nil { helpUntil = 0; say("", for: 0) }
+    let img = NSImage(size: h.bounds.size, flipped: false) { r in NSColor(red: 0.05, green: 0.03, blue: 0.12, alpha: 1).setFill(); r.fill(); under?.draw(in: r); if let ci = ck.image(scale: 1) { NSGraphicsContext.current?.cgContext.draw(ci, in: r) }; h.draw(r); return true }
     let rep = NSBitmapImageRep(data: img.tiffRepresentation!)!
     try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: String(out))); exit(0)
 }
@@ -4111,9 +4149,9 @@ if flags.contains("--settingstest") {   // every row works end to end: control -
     check("defaults restore every option", O.allCases.allSatisfy { prefs[$0] == spec($0).def } && Haptics.on && game.regen == 2 && !head.enabled && p.roadChanged)
     let suite = UserDefaults(suiteName: "ghatroads.settingstest")!
     suite.removePersistentDomain(forName: "ghatroads.settingstest")
-    let a = Prefs(store: suite); a[.bloom] = 0.7; a[.theme] = 2; a[.units] = 1
+    let a = Prefs(store: suite); a[.bloom] = 0.7; a[.theme] = 2; a[.vehicle] = 1
     let b = Prefs(store: suite)
-    check("saved settings come back on the next launch", b[.bloom] == 0.7 && b[.theme] == 2 && b[.units] == 1 && b[.vol] == spec(.vol).def)
+    check("saved settings come back on the next launch", b[.bloom] == 0.7 && b[.theme] == 2 && b[.vehicle] == 1 && b[.vol] == spec(.vol).def)
     suite.removePersistentDomain(forName: "ghatroads.settingstest")
     exit(ok ? 0 : 1)
 }
